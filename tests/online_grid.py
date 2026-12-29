@@ -29,8 +29,14 @@ def main():
             root = Path(tmp)
             config = root / "config.ini"
             config.write_text("[online]\nserver =\nname = Host\n[online_cpu]\nopponents = 5\nplace = 1\n")
+            # Visit both settings panels, the CPU page and a driver, then
+            # enter the editor through the header with a click or tap.
+            header = "425:78" if touch else "618:77"
             keys = [
-                "wait45,up,cross,wait5,right,down,shot:before",
+                "wait45,up,cross,wait5,shot:pad_entry,triangle,left",
+                "down,down,cross,right,triangle,right,cross,triangle,right,cross,triangle",
+                "up,cross,triangle",
+                f"click:{header},wait5,shot:tap_entry,right,down,shot:before",
                 "cross,down,down,down,wait12,shot:pending,triangle,shot:cancel",
                 "cross,down,down,down,cross,shot:pad",
                 "left,left,left,shot:restored",
@@ -49,8 +55,10 @@ def main():
                 raise RuntimeError(result.stdout.decode(errors="replace")[-2000:])
             settings = configparser.ConfigParser(interpolation=None)
             settings.read(config)
+            assert settings.getint("online", "laps") == 3
             assert settings.getint("online", "grid_order") == 1
             shots = {f.stem: f.read_bytes() for f in root.glob("*.png")}
+            assert shots["pad_entry"] == shots["tap_entry"]
             assert len({shots["before"], shots["pending"], shots["pad"]}) == 3
             assert shots["before"] == shots["cancel"] == shots["restored"] == shots["undo"]
             # Both targets are in P4. The lifted row should follow the pointer within
