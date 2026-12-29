@@ -21,20 +21,24 @@ def main():
 
     # Six slots, first driver to fourth. The desktop and simulated phone use
     # different logical coordinates for the same 16:9 window.
-    for touch, tab, first, fourth in ((False, "270:64", "180:150", "180:320"),
-                                      (True, "190:80", "180:150", "180:275")):
+    for touch, tab, first, fourth, near in (
+        (False, "270:64", "64:128", "64:329", "64:316"),
+        (True, "190:80", "72:127", "72:247", "72:237"),
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config = root / "config.ini"
             config.write_text("[online]\nserver =\nname = Host\n[online_cpu]\nopponents = 5\nplace = 1\n")
             keys = [
                 "wait45,up,cross,wait5,right,down,shot:before",
-                "cross,down,down,down,shot:pending,triangle,shot:cancel",
+                "cross,down,down,down,wait12,shot:pending,triangle,shot:cancel",
                 "cross,down,down,down,cross,shot:pad",
                 "left,left,left,shot:restored",
                 f"click:{first},click:{fourth},shot:tap",
                 f"drag:{fourth}:{first},shot:undo",
-                f"drag:{first}:{fourth},shot:drag",
+                f"mousedown:{first},move:{near},wait12,shot:near",
+                f"move:{fourth},wait12,shot:held,mouseup:{fourth},shot:drag",
+                f"drag:{fourth}:4:4,shot:outside",
                 f"up,up,up,up,left,click:{tab},wait4,quit",
             ]
             result = subprocess.run([app, disc, "--host", "--headless", "--fast", "--keys", ",".join(keys),
@@ -49,7 +53,11 @@ def main():
             shots = {f.stem: f.read_bytes() for f in root.glob("*.png")}
             assert len({shots["before"], shots["pending"], shots["pad"]}) == 3
             assert shots["before"] == shots["cancel"] == shots["restored"] == shots["undo"]
-            assert shots["pad"] == shots["tap"] == shots["drag"]
+            # Both targets are in P4. The lifted row should follow the pointer within
+            # that slot and match the pad preview once centered, before release.
+            assert shots["held"] == shots["pending"]
+            assert len({shots["near"], shots["held"], shots["drag"]}) == 3
+            assert shots["pad"] == shots["tap"] == shots["drag"] == shots["outside"]
             print("Touch" if touch else "Desktop", "grid controls passed")
 
 

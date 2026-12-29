@@ -1164,13 +1164,15 @@ Gran Turismo 4: Prologue has no such race. Leaving the lobby goes back to where 
 4. *CPU cars* adds cars the computer drives: players and CPU cars together fill up to six places, fewer on a course that
    holds fewer. Each has its car, color and skill (Beginner, Professional or Extreme, as the game's own events), and the
    host runs them. Left and Right on the row add or remove one. The players' starting place here applies to *Join order*.
-   Open *Starting grid* to see the exact lineup before the race. Everyone can look. Only the host can change it.
+   Open *Starting grid* below *CPU cars* to see the lineup before the race. Everyone can look. Only the host can change it.
 
    - **Join order** is the default. Players line up in the order they joined.
    - **Manual** lets the host move any driver, including a CPU car. On a controller or keyboard, use Left and Right
      to choose Manual, then Down to reach the drivers. Confirm a driver, choose a position with Up and Down, then
      confirm again. Back cancels a pending move. Left and Right on a driver move them one place. With a mouse or
-     touchscreen, drag a row or select the driver and then the destination row. New arrivals go to the back.
+     touchscreen, drag anywhere on a row with a six-dot handle or select a driver and then a destination.
+     The highlighted position shows where the driver will land. Release outside the list to cancel a drag.
+     New arrivals go to the back.
    - **Random** draws a grid for each race and redraws if the lineup changes.
    - **Results** puts the last race's winner first. **Reverse** puts the last finisher first. Both use join order
      until the room has a result. Drivers without a finish go behind the finishers.

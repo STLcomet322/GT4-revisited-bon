@@ -672,7 +672,10 @@ private:
         case Page::Courses: update_course_page(); break;
         case Page::Rules: update_rows_page(m, rules_sel_, kRRows, [&](int row, int h, bool cross) { rules_action(row, h, cross); }); break;
         case Page::Tires: update_rows_page(m, tires_sel_, kTRows, [&](int row, int h, bool cross) { tires_action(row, h, cross); }); break;
-        case Page::Grid: update_grid(m); break;
+        case Page::Grid:
+            update_grid(m);
+            slide_grid(m.dt());
+            break;
         case Page::Assists:
             update_rows_page(m, assists_sel_, int(assist_choices_.size()) + 1, [&](int row, int h, bool cross) {
                 if (size_t(row) == assist_choices_.size()) {
@@ -1205,11 +1208,28 @@ private:
         grid_sel_ = to;
     }
 
+    // Move the other drivers aside locally, leaving the published order alone until drop.
+    void slide_grid(double dt) {
+        if (grid_pick_ < 0) {
+            grid_drag_.reset();
+            grid_shift_.clear();
+            return;
+        }
+        grid_shift_.resize(grid_shown_.size());
+        const float step = float(dt * 10);
+        for (int i = 0; i < int(grid_shown_.size()); ++i) {
+            float& offset = grid_shift_[size_t(i)];
+            const float target = i > grid_pick_ && i <= grid_sel_ ? -1 : i < grid_pick_ && i >= grid_sel_ ? 1 : 0;
+            offset += std::clamp(target - offset, -step, step);
+        }
+    }
+
     void update_grid(const MenuInput& m) {
         const auto& l = net::lobby();
         const bool edit = editable_grid();
         const int n = int(grid_shown_.size());
         const auto back = [&] {
+            pointer_.clear();
             if (grid_pick_ >= 0) grid_sel_ = std::exchange(grid_pick_, -1);
             else back_to_lobby(kGridOrder);
             page_sound(app_, "cancel");
@@ -1224,7 +1244,10 @@ private:
         if (!edit) grid_pick_ = grid_sel_ = -1;
         const auto choose = [&](int row) {
             if (grid_pick_ >= 0) place_driver(grid_pick_, row);
-            else grid_pick_ = grid_sel_ = row, page_sound(app_, "cursor");
+            else {
+                grid_pick_ = grid_sel_ = row;
+                page_sound(app_, "cursor");
+            }
         };
         for (const auto& a : pointer_.take()) {
             using K = gt3r::MenuAction::Kind;
@@ -1243,14 +1266,16 @@ private:
                 if (!start || start->id != kHitRow) continue;
                 if (a.kind == K::DragEnd) {
                     if (!a.canceled && row >= 0) return place_driver(start->arg, row);
+                    grid_sel_ = start->arg;
                     grid_pick_ = -1;
                 } else {
+                    grid_drag_ = a.y - a.sy;
                     grid_pick_ = start->arg;
                     grid_sel_ = row >= 0 ? row : grid_pick_;
                 }
             }
         }
-        if (!grid_controls_enabled()) return;
+        if (!grid_controls_enabled() || grid_drag_) return;
         if (const int v = m.vertical(); edit && v && n) {
             const int first = grid_pick_ < 0 ? -1 : 0;
             grid_sel_ = std::clamp(grid_sel_ + v, first, n - 1);
@@ -1271,62 +1296,87 @@ private:
         const auto mode = l.host_member().grid.by;
         const bool edit = editable_grid();
         auto ids = l.grid_for_race();
-        if (grid_shown_ != ids) grid_pick_ = grid_sel_ = -1;
+        if (grid_shown_ != ids) {
+            grid_pick_ = grid_sel_ = -1;
+            pointer_.clear();
+            slide_grid(0);
+        }
         grid_shown_ = std::move(ids);
         const bool moving = edit && grid_pick_ >= 0;
-        const bool pad = ui.menu_device() == gt3r::MenuDevice::Controller;
         const std::string old = mode == net::GridOrder::Joined ? "" : l.too_old_for_grid();
         UiRect back;
-        menu_header(ui, "Starting grid", l.host() ? "Host" : "Set by host", &back, moving ? "Cancel" : "Back");
+        const bool controls = grid_controls_enabled();
+        menu_header(ui, "Starting grid", controls ? "Host" : grid_summary(grid_shown_), &back, moving ? "Cancel" : "Back");
         hits_.add(back, kHitBack);
         const UiRect body = menu_body(ui);
-        const float bar = ui.touch() ? 46 : 44;
-        const float w = body.w / net::kGridOrders;
-        if (!grid_controls_enabled()) {
-            menu_note(ui, {body.x, body.y, body.w, bar}, "Your start   /   " + grid_summary(grid_shown_));
-        } else {
+        float top = body.y;
+        if (controls) {
+            const float bar = ui.touch() ? 46 : 44;
+            const float w = body.w / net::kGridOrders;
             for (int i = 0; i < net::kGridOrders; ++i) {
-                const UiRect tab{body.x + w * i, body.y, w, bar};
+                const UiRect tab{body.x + w * i, top, w, bar};
                 const bool active = i == int(mode);
                 menu_button(ui, tab, grid_text(net::GridOrder(i)), active);
                 if (active && grid_sel_ < 0) ui.fill(tab.x + 3, tab.bottom() - 3, w - 6, 3, p.edge);
                 hits_.add(tab, kHitSection, i);
             }
+            top += bar + 4;
         }
-        std::string hint;
-        if (!old.empty()) hint = "Join order in use. " + old + " needs to update.";
-        else if (moving) hint = "Moving P" + std::to_string(grid_pick_ + 1) + "   /   Choose the new position";
-        else if (edit) hint = pad ? "Choose a driver, then choose the new position." : "Drag a driver or select a driver and then a position.";
-        else if (mode == net::GridOrder::Joined) hint = "Join order with CPU cars placed by the host.";
-        else if (mode == net::GridOrder::Random) hint = "Drawn for this race. A lineup change draws a new order.";
-        else if (mode == net::GridOrder::Results) hint = "Winner first. Join order until the first result.";
-        else if (mode == net::GridOrder::Reversed) hint = "Last finisher first. Join order until the first result.";
-        else hint = "The host arranges all drivers, including CPU cars.";
-        const float note = ui.touch() ? 26 : 34;
-        menu_note(ui, {body.x, body.y + bar, body.w, note}, hint, !old.empty());
-        const float pitch = std::min(ui.touch() ? 50.f : 58.f, (body.h - bar - note) / std::max(1, int(grid_shown_.size())));
-        for (int i = 0; i < int(grid_shown_.size()); ++i) {
+        if (!old.empty()) {
+            menu_note(ui, {body.x, top, body.w, 28}, "Join order in use. " + old + " needs to update.", true);
+            top += 28;
+        }
+
+        // The position rail and the hit areas stay still even as the drivers move.
+        const int n = int(grid_shown_.size());
+        const float pitch = std::min(ui.touch() ? 54.f : 68.f, (body.bottom() - top) / std::max(1, n));
+        const float rail = 46;
+        for (int i = 0; i < n; ++i) {
+            const float y = top + i * pitch;
+            const bool target = moving && i == grid_sel_;
+            ui.fill(body.x, y, rail - 2, pitch - 2, target ? p.edge : p.chrome);
+            ui.label({body.x, y, rail - 2, pitch - 2}, "P" + std::to_string(i + 1), 18, target ? p.deep : p.bright, .5f);
+            if (edit) hits_.add({body.x, y, body.w, pitch}, kHitRow, i);
+        }
+        const auto driver = [&](int i, float y, bool lifted) {
             const u8 id = grid_shown_[size_t(i)];
             const bool cpu = rv::is_cpu_id(id), me = id == l.session().my_id();
             const int k = cpu ? int(id - rv::kCpuId) : index_of(id);
             const std::string name = cpu ? "CPU " + std::to_string(k + 1) : l.name(k);
             const auto* car = cpu ? (l.cpu()[size_t(k)].known ? &l.cpu()[size_t(k)].choice : nullptr)
                                   : (l.member(k).choice ? &*l.member(k).choice : nullptr);
-            const UiRect row{body.x, body.y + bar + note + i * pitch, body.w, pitch};
-            const bool target = edit && i == grid_sel_, picked = moving && i == grid_pick_;
-            if (target) ui.selection(row);
-            else ui.fill(row.x, row.y, row.w, row.h, picked ? p.chrome : i % 2 ? p.dark : p.deep);
-            ui.fill(row.x, row.bottom() - 1, row.w, 1, p.panel);
-            const float split = row.w * .43f;
-            ui.label({row.x + 6, row.y, 46, pitch}, "P" + std::to_string(i + 1), 17, target ? p.ink : p.bright, .5f);
-            ui.label({row.x + 58, row.y, split - 66, pitch}, name, 17, p.ink);
-            ui.label({row.x + split, row.y, row.w - split - 90, pitch}, car ? name_of(car->label) : "Choosing car", 16, target ? p.ink : p.muted);
-            const char* tag = picked ? "Moving" : moving && target ? "Place here" : me ? "You" : id == 0 ? "Host" : "";
-            ui.label({row.right() - 88, row.y, 76, pitch}, tag, 15, p.ink, 1);
-            if (edit) hits_.add(row, kHitRow, i);
+            const float inset = lifted ? 6 : 0;
+            const UiRect row{body.x + rail + inset, y, body.w - rail - 2 * inset, pitch - 2};
+            const bool selected = lifted || (!moving && edit && i == grid_sel_);
+            if (lifted) ui.fill(row.x - 3, row.y + 3, row.w + 6, row.h + 3, {0, 0, 0, 130});
+            if (selected) ui.selection(row);
+            else ui.fill(row.x, row.y, row.w, row.h, me ? p.chrome : p.dark);
+            if (lifted) ui.frame_round(row.x, row.y, row.w, row.h, 2, 2, p.edge);
+            if (edit) {
+                for (int x : {15, 22})
+                    for (int dy : {-7, 0, 7})
+                        ui.fill_circle(row.x + x, row.y + row.h / 2 + dy, 2, lifted ? p.edge : selected ? p.ink : p.muted);
+            }
+            const float left = row.x + (edit ? 37 : 12);
+            const float icon = row.x + row.w * .34f;
+            ui.label({left, y, icon - left - 6, row.h}, name, 17, p.ink);
+            if (car) grid_icons_[id].draw_in(app_, CarIcon::path(car->label), {icon, y + 2, 56, row.h - 4});
+            const float badge = me || id == 0 ? 52 : 0;
+            ui.label({icon + 64, y, row.right() - icon - 74 - badge, row.h}, car ? name_of(car->label) : "Choosing car",
+                     16, selected ? p.ink : p.muted);
+            if (badge) ui.label({row.right() - badge, y, badge - 10, row.h}, me ? "You" : "Host", 15, me ? p.edge : p.ink, 1);
+        };
+        for (int i = 0; i < n; ++i) {
+            if (moving && i == grid_pick_) continue;
+            const float shift = moving ? grid_shift_[size_t(i)] : 0;
+            driver(i, top + (i + shift) * pitch, false);
         }
-        menu_footer(ui, !grid_controls_enabled() ? "{Triangle} Back" :
-                        moving ? "{Up/Down} Position    {Cross} Place    {Triangle} Cancel" :
+        if (moving) {
+            const float y = grid_drag_ ? grid_pick_ * pitch + *grid_drag_ : grid_sel_ * pitch;
+            driver(grid_pick_, top + std::clamp(y, 0.f, (n - 1) * pitch), true);
+        }
+        menu_footer(ui, !controls ? "{Triangle} Back" :
+                        moving ? "{Up/Down} Move    {Cross} Drop    {Triangle} Cancel" :
                         grid_sel_ >= 0 ? "{Up/Down} Driver    {Left/Right} Move    {Cross} Pick up    {Triangle} Back" :
                         edit ? "{Left/Right} Mode    {Down} Drivers    {Triangle} Back" : "{Left/Right} Mode    {Triangle} Back");
     }
@@ -1655,6 +1705,9 @@ private:
     net::LobbyLimits limits_;
     net::GridOrder grid_ = net::GridOrder::Joined;
     std::vector<u8> grid_shown_;
+    std::map<u8, CarIcon> grid_icons_;
+    std::vector<float> grid_shift_;
+    std::optional<float> grid_drag_; // pointer displacement from the original press
     int grid_sel_ = -1, grid_pick_ = -1; // -1 selects the mode bar or means no pending move
     // Our car: its place in cars_, its paint, the lobby's tires (a kind; -1: its own) and settings ("" : its own).
     int car_sel_ = 0, paint_ = 0, tires_ = -1;
