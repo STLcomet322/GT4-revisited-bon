@@ -132,10 +132,10 @@ public:
 private:
     // The lobby's pages, then ours.
     struct Page {
-        enum : int { Start = kPageStart, Lobby = kPageLobby, Cars = kFirstSidePage, Courses, Rules, Tires, Tuning, Cpu, Assists };
+        enum : int { Start = kPageStart, Lobby = kPageLobby, Cars = kFirstSidePage, Courses, Rules, Tires, Tuning, Cpu, Assists, Grid };
     };
     // Our rows of the lobby page.
-    enum Row { kCpu, kWear, kBoost, kRules, kAllowedTires, kCar, kColor, kTires, kTuning, kGearbox, kAsm, kTcs, kAssists };
+    enum Row { kCpu, kWear, kBoost, kRules, kAllowedTires, kCar, kColor, kTires, kTuning, kGearbox, kAsm, kTcs, kAssists, kGridOrder };
     enum StartRow { kStartAsm, kStartTcs };
 
     // ---- The disc and the saved game.
@@ -352,8 +352,8 @@ private:
     // ---- The lobby page.
 
     Layout lobby_layout() const override {
-        if (saved_assists_) return {{kCpu}, {kWear, kBoost, kRules, kAllowedTires}, {kCar, kColor, kTires, kTuning, kGearbox, kAssists}};
-        return {{kCpu}, {kWear, kBoost, kRules, kAllowedTires}, {kCar, kColor, kTires, kTuning, kGearbox, kAsm, kTcs}};
+        if (saved_assists_) return {{kCpu, kGridOrder}, {kWear, kBoost, kRules, kAllowedTires}, {kCar, kColor, kTires, kTuning, kGearbox, kAssists}};
+        return {{kCpu, kGridOrder}, {kWear, kBoost, kRules, kAllowedTires}, {kCar, kColor, kTires, kTuning, kGearbox, kAsm, kTcs}};
     }
 
     LobbyRow lobby_row(int id) override {
@@ -366,6 +366,7 @@ private:
         switch (id) {
         case kCpu:
             r = lobby_row_of(kCpu, "CPU cars", cpu_summary(), true, host && cpu_limit() > 0,
+                             !l.host_member().grid.order.empty() ? "{Cross} CPU cars    Players start applies only to Join order" :
                              host ? "{Cross}: edit lineup   {Left/Right}: remove / add CPU cars" : "{Cross}: view lineup");
             r.opens = true;
             break;
@@ -383,6 +384,12 @@ private:
                              host ? "{Cross}: set lobby tire restrictions" : "{Cross}: view lobby tire restrictions");
             r.opens = true;
             break;
+        case kGridOrder: {
+            r = lobby_row_of(kGridOrder, "Starting grid", grid_summary(l.grid_for_race()), true, false,
+                             host ? "{Cross} Set starting order" : "{Cross} View starting grid");
+            r.opens = true;
+            break;
+        }
         case kCar: {
             if (!cars_.count()) return lobby_row_of(kCar, "Change car", "-", false, false);
             const std::string problem = ready_problem();
@@ -461,6 +468,13 @@ private:
             if (!host) break;
             rules_.boost = cross ? (rules_.boost + 1) % 3 : std::clamp(rules_.boost + (h > 0 ? 1 : -1), 0, 2);
             settings_changed();
+            break;
+        case kGridOrder:
+            if (cross) {
+                grid_sel_ = grid_pick_ = -1;
+                open_page(Page::Grid);
+                page_sound(app_, "ok");
+            }
             break;
         case kRules: // the rules page (everyone sees it; the host changes it)
             if (!cross) break;
@@ -658,6 +672,7 @@ private:
         case Page::Courses: update_course_page(); break;
         case Page::Rules: update_rows_page(m, rules_sel_, kRRows, [&](int row, int h, bool cross) { rules_action(row, h, cross); }); break;
         case Page::Tires: update_rows_page(m, tires_sel_, kTRows, [&](int row, int h, bool cross) { tires_action(row, h, cross); }); break;
+        case Page::Grid: update_grid(m); break;
         case Page::Assists:
             update_rows_page(m, assists_sel_, int(assist_choices_.size()) + 1, [&](int row, int h, bool cross) {
                 if (size_t(row) == assist_choices_.size()) {
@@ -687,6 +702,7 @@ private:
         case Page::Rules: render_rules(ui); break;
         case Page::Tires: render_tires(ui); break;
         case Page::Assists: render_assists(ui); break;
+        case Page::Grid: render_grid(ui); break;
         case Page::Tuning: render_tuning(ui); break;
         case Page::Cpu: render_cpu_page(ui, cpu_page_grid(), cpu_limit()); break;
         default: break;
@@ -1129,6 +1145,192 @@ private:
         }
     }
 
+    // The grid shown to every driver is the host's published preview. A move is local until confirmed.
+    static const char* grid_text(net::GridOrder by) {
+        switch (by) {
+        case net::GridOrder::Joined: return "Join order";
+        case net::GridOrder::Manual: return "Manual";
+        case net::GridOrder::Random: return "Random";
+        case net::GridOrder::Results: return "Results";
+        case net::GridOrder::Reversed: return "Reverse";
+        }
+        return "";
+    }
+
+    std::string grid_summary(const std::vector<u8>& ids) const {
+        const auto& l = net::lobby();
+        const auto& grid = l.host_member().grid;
+        const auto it = std::find(ids.begin(), ids.end(), l.session().my_id());
+        const std::string position = it == ids.end() ? "" : "P" + std::to_string(it - ids.begin() + 1) + "  /  ";
+        return position + grid_text(grid.order.empty() ? net::GridOrder::Joined : grid.by);
+    }
+
+    bool grid_controls_enabled() const {
+        const auto& l = net::lobby();
+        return l.host() && l.session().in_lobby() && !l.session().relay_wait().waiting;
+    }
+
+    void set_grid_mode(net::GridOrder by) {
+        net::Lobby& l = net::lobby();
+        if (!grid_controls_enabled() || grid_ == by) return;
+        grid_ = by;
+        grid_pick_ = -1;
+        l.change([&](net::Member& m) {
+            // Manual starts from the order the host was looking at.
+            if (by != net::GridOrder::Manual) m.grid.order.clear();
+            m.grid.by = by;
+        });
+        remember();
+        page_sound(app_, "cursor");
+    }
+
+    bool editable_grid() const {
+        const auto& l = net::lobby();
+        return grid_controls_enabled() && grid_ == net::GridOrder::Manual && l.too_old_for_grid().empty();
+    }
+
+    void place_driver(int from, int to) {
+        if (from != to) {
+            net::lobby().change([&](net::Member& m) {
+                auto& ids = m.grid.order;
+                if (ids != grid_shown_) return;
+                const u8 id = ids[size_t(from)];
+                ids.erase(ids.begin() + from);
+                ids.insert(ids.begin() + to, id);
+                grid_shown_ = ids; // Keep focus on the driver after our own move.
+            });
+            page_sound(app_, "ok");
+        }
+        grid_pick_ = -1;
+        grid_sel_ = to;
+    }
+
+    void update_grid(const MenuInput& m) {
+        const auto& l = net::lobby();
+        const bool edit = editable_grid();
+        const int n = int(grid_shown_.size());
+        const auto back = [&] {
+            if (grid_pick_ >= 0) grid_sel_ = std::exchange(grid_pick_, -1);
+            else back_to_lobby(kGridOrder);
+            page_sound(app_, "cancel");
+        };
+        if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return back();
+        // Ignore stale hits if the roster changed during a gesture.
+        if (grid_shown_ != l.grid_for_race()) {
+            pointer_.clear();
+            grid_pick_ = grid_sel_ = -1;
+            return;
+        }
+        if (!edit) grid_pick_ = grid_sel_ = -1;
+        const auto choose = [&](int row) {
+            if (grid_pick_ >= 0) place_driver(grid_pick_, row);
+            else grid_pick_ = grid_sel_ = row, page_sound(app_, "cursor");
+        };
+        for (const auto& a : pointer_.take()) {
+            using K = gt3r::MenuAction::Kind;
+            const auto* hit = hits_.at(a.x, a.y);
+            if (a.kind == K::Back || (a.kind == K::Click && hit && hit->id == kHitBack)) return back();
+            if (a.kind == K::Click && hit && hit->id == kHitSection) {
+                grid_pick_ = grid_sel_ = -1;
+                return set_grid_mode(net::GridOrder(hit->arg));
+            }
+            if (!edit) continue;
+            const int row = hit && hit->id == kHitRow ? hit->arg : -1;
+            if (a.kind == K::Click && row >= 0) return choose(row);
+            if (a.kind == K::Hover && row >= 0) grid_sel_ = row;
+            if (a.kind == K::Drag || a.kind == K::DragEnd) {
+                const auto* start = hits_.at(a.sx, a.sy);
+                if (!start || start->id != kHitRow) continue;
+                if (a.kind == K::DragEnd) {
+                    if (!a.canceled && row >= 0) return place_driver(start->arg, row);
+                    grid_pick_ = -1;
+                } else {
+                    grid_pick_ = start->arg;
+                    grid_sel_ = row >= 0 ? row : grid_pick_;
+                }
+            }
+        }
+        if (!grid_controls_enabled()) return;
+        if (const int v = m.vertical(); edit && v && n) {
+            const int first = grid_pick_ < 0 ? -1 : 0;
+            grid_sel_ = std::clamp(grid_sel_ + v, first, n - 1);
+            page_sound(app_, "cursor");
+        }
+        const int h = m.horizontal();
+        if (grid_sel_ < 0) {
+            if (h) set_grid_mode(net::GridOrder((int(grid_) + h + net::kGridOrders) % net::kGridOrders));
+            else if (edit && n && m.pressed(PadButton::Cross)) grid_sel_ = 0;
+        } else if (m.pressed(PadButton::Cross)) choose(grid_sel_);
+        else if (h && grid_pick_ < 0) place_driver(grid_sel_, std::clamp(grid_sel_ + h, 0, n - 1));
+    }
+
+    void render_grid(Ui& ui) {
+        using gt3r::UiRect;
+        const auto& l = net::lobby();
+        const auto& p = ui.palette();
+        const auto mode = l.host_member().grid.by;
+        const bool edit = editable_grid();
+        auto ids = l.grid_for_race();
+        if (grid_shown_ != ids) grid_pick_ = grid_sel_ = -1;
+        grid_shown_ = std::move(ids);
+        const bool moving = edit && grid_pick_ >= 0;
+        const bool pad = ui.menu_device() == gt3r::MenuDevice::Controller;
+        const std::string old = mode == net::GridOrder::Joined ? "" : l.too_old_for_grid();
+        UiRect back;
+        menu_header(ui, "Starting grid", l.host() ? "Host" : "Set by host", &back, moving ? "Cancel" : "Back");
+        hits_.add(back, kHitBack);
+        const UiRect body = menu_body(ui);
+        const float bar = ui.touch() ? 46 : 44;
+        const float w = body.w / net::kGridOrders;
+        if (!grid_controls_enabled()) {
+            menu_note(ui, {body.x, body.y, body.w, bar}, "Your start   /   " + grid_summary(grid_shown_));
+        } else {
+            for (int i = 0; i < net::kGridOrders; ++i) {
+                const UiRect tab{body.x + w * i, body.y, w, bar};
+                const bool active = i == int(mode);
+                menu_button(ui, tab, grid_text(net::GridOrder(i)), active);
+                if (active && grid_sel_ < 0) ui.fill(tab.x + 3, tab.bottom() - 3, w - 6, 3, p.edge);
+                hits_.add(tab, kHitSection, i);
+            }
+        }
+        std::string hint;
+        if (!old.empty()) hint = "Join order in use. " + old + " needs to update.";
+        else if (moving) hint = "Moving P" + std::to_string(grid_pick_ + 1) + "   /   Choose the new position";
+        else if (edit) hint = pad ? "Choose a driver, then choose the new position." : "Drag a driver or select a driver and then a position.";
+        else if (mode == net::GridOrder::Joined) hint = "Join order with CPU cars placed by the host.";
+        else if (mode == net::GridOrder::Random) hint = "Drawn for this race. A lineup change draws a new order.";
+        else if (mode == net::GridOrder::Results) hint = "Winner first. Join order until the first result.";
+        else if (mode == net::GridOrder::Reversed) hint = "Last finisher first. Join order until the first result.";
+        else hint = "The host arranges all drivers, including CPU cars.";
+        const float note = ui.touch() ? 26 : 34;
+        menu_note(ui, {body.x, body.y + bar, body.w, note}, hint, !old.empty());
+        const float pitch = std::min(ui.touch() ? 50.f : 58.f, (body.h - bar - note) / std::max(1, int(grid_shown_.size())));
+        for (int i = 0; i < int(grid_shown_.size()); ++i) {
+            const u8 id = grid_shown_[size_t(i)];
+            const bool cpu = rv::is_cpu_id(id), me = id == l.session().my_id();
+            const int k = cpu ? int(id - rv::kCpuId) : index_of(id);
+            const std::string name = cpu ? "CPU " + std::to_string(k + 1) : l.name(k);
+            const auto* car = cpu ? (l.cpu()[size_t(k)].known ? &l.cpu()[size_t(k)].choice : nullptr)
+                                  : (l.member(k).choice ? &*l.member(k).choice : nullptr);
+            const UiRect row{body.x, body.y + bar + note + i * pitch, body.w, pitch};
+            const bool target = edit && i == grid_sel_, picked = moving && i == grid_pick_;
+            if (target) ui.selection(row);
+            else ui.fill(row.x, row.y, row.w, row.h, picked ? p.chrome : i % 2 ? p.dark : p.deep);
+            ui.fill(row.x, row.bottom() - 1, row.w, 1, p.panel);
+            const float split = row.w * .43f;
+            ui.label({row.x + 6, row.y, 46, pitch}, "P" + std::to_string(i + 1), 17, target ? p.ink : p.bright, .5f);
+            ui.label({row.x + 58, row.y, split - 66, pitch}, name, 17, p.ink);
+            ui.label({row.x + split, row.y, row.w - split - 90, pitch}, car ? name_of(car->label) : "Choosing car", 16, target ? p.ink : p.muted);
+            const char* tag = picked ? "Moving" : moving && target ? "Place here" : me ? "You" : id == 0 ? "Host" : "";
+            ui.label({row.right() - 88, row.y, 76, pitch}, tag, 15, p.ink, 1);
+            if (edit) hits_.add(row, kHitRow, i);
+        }
+        menu_footer(ui, !grid_controls_enabled() ? "{Triangle} Back" :
+                        moving ? "{Up/Down} Position    {Cross} Place    {Triangle} Cancel" :
+                        grid_sel_ >= 0 ? "{Up/Down} Driver    {Left/Right} Move    {Cross} Pick up    {Triangle} Back" :
+                        edit ? "{Left/Right} Mode    {Down} Drivers    {Triangle} Back" : "{Left/Right} Mode    {Triangle} Back");
+    }
+
     // ---- Other players' mod cars, wheels and liveries.
 
     bool modal_open() const override { return page_ != Page::Cars && page_ != Page::Courses && !prompts_.empty(); }
@@ -1286,7 +1488,10 @@ private:
         l.change([&](net::Member& m) {
             m.sequence = sequence;
             if (car) m.choice = c;
-            if (host) m.rules = rules_, m.limits = limits_, m.course = l.session().course();
+            if (host) {
+                m.rules = rules_, m.limits = limits_, m.course = l.session().course();
+                if (m.grid.by != grid_) m.grid = {grid_, {}};
+            }
         });
         online_offer_livery(l, c);
         if (const std::string why = online_unshared(c.label); !why.empty() && unshared_told_.insert(c.label).second)
@@ -1373,6 +1578,7 @@ private:
         rules_.tire_wear = number("tire_wear", 0) != 0;
         rules_.boost = std::clamp(number("boost", 0), 0, 2);
         rules_.laps = laps_, rules_.ghost_ping_ms = ghost_ms_;
+        grid_ = net::GridOrder(std::clamp(number("grid_order", 0), 0, net::kGridOrders - 1));
         automatic_ = cfg.get("online", "gearbox").value_or("at") != "mt";
         asm_on_ = number("asm", 1) != 0, tcs_on_ = number("tcs", 1) != 0;
         if (saved_assists_)
@@ -1417,6 +1623,7 @@ private:
         cfg.set("online", "allowed_tires", std::to_string(limits_.tires));
         flag("tire_wear", rules_.tire_wear);
         cfg.set("online", "boost", std::to_string(rules_.boost));
+        cfg.set("online", "grid_order", std::to_string(int(grid_)));
         cfg.set("online", "gearbox", automatic_ ? "at" : "mt");
         if (saved_assists_) {
             for (size_t i = 0; i < assist_choices_.size(); ++i) {
@@ -1446,6 +1653,9 @@ private:
     // The host's rules, as set here.
     net::RaceRules rules_;
     net::LobbyLimits limits_;
+    net::GridOrder grid_ = net::GridOrder::Joined;
+    std::vector<u8> grid_shown_;
+    int grid_sel_ = -1, grid_pick_ = -1; // -1 selects the mode bar or means no pending move
     // Our car: its place in cars_, its paint, the lobby's tires (a kind; -1: its own) and settings ("" : its own).
     int car_sel_ = 0, paint_ = 0, tires_ = -1;
     std::string settings_;

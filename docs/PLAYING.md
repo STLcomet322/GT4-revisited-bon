@@ -1163,7 +1163,21 @@ Gran Turismo 4: Prologue has no such race. Leaving the lobby goes back to where 
    tire kinds. The host changes them; everyone sees them and how many of their own cars are allowed.
 4. *CPU cars* adds cars the computer drives: players and CPU cars together fill up to six places, fewer on a course that
    holds fewer. Each has its car, color and skill (Beginner, Professional or Extreme, as the game's own events), and the
-   players start at the place you choose. Left and Right on the row add or remove one. The host's game runs them.
+   host runs them. Left and Right on the row add or remove one. The players' starting place here applies to *Join order*.
+   Open *Starting grid* to see the exact lineup before the race. Everyone can look. Only the host can change it.
+
+   - **Join order** is the default. Players line up in the order they joined.
+   - **Manual** lets the host move any driver, including a CPU car. On a controller or keyboard, use Left and Right
+     to choose Manual, then Down to reach the drivers. Confirm a driver, choose a position with Up and Down, then
+     confirm again. Back cancels a pending move. Left and Right on a driver move them one place. With a mouse or
+     touchscreen, drag a row or select the driver and then the destination row. New arrivals go to the back.
+   - **Random** draws a grid for each race and redraws if the lineup changes.
+   - **Results** puts the last race's winner first. **Reverse** puts the last finisher first. Both use join order
+     until the room has a result. Drivers without a finish go behind the finishers.
+
+   The host's mode is remembered. Each new room starts with fresh positions and results. If a player has an older
+   build without grid support, the lobby shows the fallback and everyone uses join order.
+
 5. Press Square or open *Change car*. The current car stays visible above the makers and garage.
    Open a maker to browse its models. Left and Right change paint. Start lists the finishes. If there is just
    one model, its available finishes appear in the list. Triangle or *Back* returns to makers, where you can
@@ -1202,6 +1216,7 @@ port = 47634             ; the local network's (the next three are tried too)
 name = Player1           ; what the others see
 course = tsukuba         ; the host's
 laps = 2
+grid_order = 0           ; 0 join order, 1 manual, 2 random, 3 results, 4 reverse
 ghost_ms = 150           ; contact up to this round trip; 0: always
 tire_wear = 0
 boost = 0                ; 0 none, 1 weak, 2 strong
